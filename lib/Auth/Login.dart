@@ -33,6 +33,10 @@ class _LoginPageState extends State<Login> {
     'https://kidsentinel-dd697-default-rtdb.firebaseio.com',
   );
 
+  // Main admin UID
+  static const String _mainAdminUid =
+      'QRQKU6D9LmUOmHLzBHFqxDh2eXt1';
+
   @override
   void dispose() {
     _email.dispose();
@@ -99,6 +103,35 @@ class _LoginPageState extends State<Login> {
     required String uid,
     required Map<String, dynamic> adminData,
   }) async {
+    // Identify the main admin using the existing UID.
+    final bool isMainAdmin = uid == _mainAdminUid;
+
+    debugPrint('ADMIN UID: $uid');
+    debugPrint('IS MAIN ADMIN: $isMainAdmin');
+
+    // STEP 1: Verify admin access in Realtime Database.
+    debugPrint('ADMIN LOGIN STEP 1: Checking access');
+
+    final accessSnapshot =
+    await _realtimeDatabase.ref('_access/$uid').get();
+
+    debugPrint(
+      'ADMIN ACCESS VALUE: ${accessSnapshot.value}',
+    );
+
+    if (accessSnapshot.value != 'admin') {
+      throw Exception(
+        'Admin permissions are not activated in Realtime Database.',
+      );
+    }
+
+    // Main admin does not need an invitation.
+    if (isMainAdmin) {
+      debugPrint('MAIN ADMIN ACCESS VERIFIED SUCCESSFULLY');
+      return;
+    }
+
+    // Regular admins must have a valid invitation.
     final codeId = adminData['inviteCodeId'];
 
     if (codeId is! String || codeId.isEmpty) {
@@ -107,56 +140,57 @@ class _LoginPageState extends State<Login> {
       );
     }
 
-    // Verify the admin invitation in Firestore.
-    final inviteDoc = await FirebaseFirestore.instance
-        .collection('adminCodes')
-        .doc(codeId)
-        .get();
+    // STEP 2: Read the admin invitation.
+    debugPrint('ADMIN LOGIN STEP 2: Reading invitation');
+    debugPrint('ADMIN INVITATION CODE ID: $codeId');
 
-    if (!inviteDoc.exists) {
+    final inviteSnapshot =
+    await _realtimeDatabase.ref('adminInvites/$codeId').get();
+
+    debugPrint(
+      'ADMIN INVITATION EXISTS: ${inviteSnapshot.exists}',
+    );
+
+    if (!inviteSnapshot.exists || inviteSnapshot.value == null) {
       throw Exception(
         'Admin invitation does not exist.',
       );
     }
 
-    final inviteData = inviteDoc.data();
+    final inviteData = Map<String, dynamic>.from(
+      inviteSnapshot.value as Map,
+    );
 
-    if (inviteData == null) {
-      throw Exception(
-        'Admin invitation information is missing.',
-      );
-    }
-
+    final createdBy = inviteData['createdBy'];
+    final claimedBy = inviteData['claimedBy'];
     final expiresAt = inviteData['expiresAt'];
-    final usedBy = inviteData['usedBy'];
-    final isUsed = inviteData['isUsed'];
 
-    // Make sure the invitation belongs to this admin.
-    if (isUsed != true || usedBy != uid) {
+    debugPrint('ADMIN INVITE CREATED BY: $createdBy');
+    debugPrint('ADMIN INVITE CLAIMED BY: $claimedBy');
+    debugPrint('ADMIN INVITE EXPIRES AT: $expiresAt');
+
+    // Verify that this invitation was claimed by this admin.
+    if (claimedBy != uid) {
       throw Exception(
         'This invitation does not belong to this admin account.',
       );
     }
 
     // Check invitation expiration.
-    if (expiresAt is! Timestamp ||
-        !expiresAt.toDate().isAfter(DateTime.now())) {
+    if (expiresAt is! num ||
+        expiresAt <= DateTime.now().millisecondsSinceEpoch) {
       throw Exception(
         'Admin invitation has expired.',
       );
     }
 
-    // Verify that admin access is already activated.
-    final accessSnapshot =
-    await _realtimeDatabase.ref('_access/$uid').get();
-
-    if (accessSnapshot.value != 'admin') {
+    if (createdBy is! String || createdBy.isEmpty) {
       throw Exception(
-        'Admin permissions are not activated in Realtime Database.',
+        'Admin invitation creator information is missing.',
       );
     }
 
-    debugPrint('ADMIN ACCESS VERIFIED SUCCESSFULLY');
+    debugPrint('REGULAR ADMIN ACCESS VERIFIED SUCCESSFULLY');
   }
 
   // =========================

@@ -43,6 +43,18 @@ class _AdminHomeState extends State<AdminHome> {
   }
 
   // =========================
+  // OPEN CHILD DETAILS
+  // =========================
+
+  void _openChildDetails(String childId) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ChildDetails(childId: childId),
+      ),
+    );
+  }
+
+  // =========================
   // DELETE ALL NOTIFICATIONS
   // =========================
 
@@ -336,7 +348,6 @@ class _AdminHomeState extends State<AdminHome> {
           for (final childStatus in childStatuses.values) {
             if (childStatus is! Map) continue;
 
-            // Ignore children who are not identified.
             if (childStatus['identified'] != true) continue;
 
             if (childStatus['obstacleDetected'] == true) {
@@ -500,23 +511,18 @@ class _AdminHomeState extends State<AdminHome> {
 
                       return SizedBox(
                         width: 125,
-                        child: GestureDetector(
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => ChildDetails(
-                                  childId: doc.id,
-                                ),
-                              ),
-                            );
-                          },
-                          child: _buildLiveChildCard(
-                            childId: doc.id,
-                            name: data['name']?.toString() ?? 'Unknown',
-                            image: data['photoUrl']?.toString() ?? '',
-                            firestoreStatus:
-                            data['status']?.toString() ?? 'Unknown',
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () {
+                              _openChildDetails(doc.id);
+                            },
+                            child: _buildLiveChildCard(
+                              childId: doc.id,
+                              name: data['name']?.toString() ?? 'Unknown',
+                              image: data['photoUrl']?.toString() ?? '',
+                            ),
                           ),
                         ),
                       );
@@ -542,7 +548,6 @@ class _AdminHomeState extends State<AdminHome> {
     required String childId,
     required String name,
     required String image,
-    required String firestoreStatus,
   }) {
     return StreamBuilder<DatabaseEvent>(
       stream: FirebaseDatabaseService.database

@@ -2,6 +2,8 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_database/firebase_database.dart';
 
 import '../widgets/auth_widgets.dart';
 import 'Login.dart';
@@ -39,6 +41,123 @@ class _SignupPageState extends State<Signup> {
     super.dispose();
   }
 
+  // ==========================================
+  // CLEANUP AFTER FAILED ADMIN SIGNUP
+  // ==========================================
+
+  Future<bool> _rollbackAdminSignup({
+    required User user,
+    required String codeId,
+    required DatabaseReference inviteRef,
+    required DatabaseReference claimRef,
+    required DatabaseReference accessRef,
+  }) async {
+    final uid = user.uid;
+
+    try {
+      // Check whether admin permissions were activated.
+      final accessSnapshot = await accessRef.get();
+
+      if (accessSnapshot.value == 'admin') {
+        // Registration reached the final activation step.
+        // Keep the account and invitation.
+        return true;
+      }
+
+      // Release the Firestore admin code if it belongs to this user.
+      try {
+        final adminCodeRef = FirebaseFirestore.instance
+            .collection('adminCodes')
+            .doc(codeId);
+
+        final codeSnapshot = await adminCodeRef.get();
+
+        if (codeSnapshot.exists &&
+            codeSnapshot.data()?['usedBy'] == uid) {
+          await adminCodeRef.update({
+            'isUsed': false,
+            'usedBy': null,
+          });
+        }
+      } catch (e) {
+        debugPrint('Admin code cleanup error: $e');
+      }
+
+      // Delete the Firestore admin profile if it was created.
+      try {
+        await FirebaseFirestore.instance
+            .collection('admins')
+            .doc(uid)
+            .delete();
+      } catch (e) {
+        debugPrint('Admin profile cleanup error: $e');
+      }
+
+      // Remove this invitation claim, if it belongs to this code.
+      final claimSnapshot = await claimRef.get();
+
+      if (claimSnapshot.exists && claimSnapshot.value == codeId) {
+        await claimRef.remove();
+      }
+
+      // Release the invitation if it is still claimed by this user.
+      final claimedByRef = inviteRef.child('claimedBy');
+      final claimedBySnapshot = await claimedByRef.get();
+
+      if (claimedBySnapshot.value == uid) {
+        await claimedByRef.remove();
+      }
+
+      // Delete the newly created Authentication account.
+      await user.delete();
+
+      return false;
+    } catch (e) {
+      debugPrint('Admin rollback error: $e');
+      return false;
+    }
+  }
+
+  // ==========================================
+  // CLEANUP AFTER FAILED SIGNUP
+  // ==========================================
+
+  Future<bool> _cleanupFailedSignup({
+    required User? user,
+    required String codeId,
+    required DatabaseReference? inviteRef,
+    required DatabaseReference? claimRef,
+    required DatabaseReference? accessRef,
+  }) async {
+    if (user == null) return false;
+
+    // Admin signup: release the invitation and clean up.
+    if (inviteRef != null &&
+        claimRef != null &&
+        accessRef != null) {
+      return await _rollbackAdminSignup(
+        user: user,
+        codeId: codeId,
+        inviteRef: inviteRef,
+        claimRef: claimRef,
+        accessRef: accessRef,
+      );
+    }
+
+    // Parent signup or failure before the admin flow.
+    try {
+      await user.delete();
+    } catch (e) {
+      debugPrint('Account cleanup error: $e');
+    }
+
+    return false;
+  }
+
+  // ==========================================
+  // SIGNUP
+  // ==========================================
+
   Future<void> _signup() async {
     FocusScope.of(context).unfocus();
 
@@ -61,14 +180,20 @@ class _SignupPageState extends State<Signup> {
     User? newUser;
     bool batchCommitted = false;
 
+    DatabaseReference? adminInviteRef;
+    DatabaseReference? adminClaimRef;
+    DatabaseReference? adminAccessRef;
+
+    final codeId = _connectionCode.text.trim();
+
     try {
       final db = FirebaseFirestore.instance;
-      final codeId = _connectionCode.text.trim();
 
       final firstName = _firstName.text.trim();
       final lastName = _lastName.text.trim();
       final email = _email.text.trim();
 
+      // Create Firebase Authentication account.
       final credential =
       await FirebaseAuth.instance.createUserWithEmailAndPassword(
         email: email,
@@ -96,6 +221,10 @@ class _SignupPageState extends State<Signup> {
           rethrow;
         }
       }
+
+      // ==========================================
+      // PARENT SIGNUP
+      // ==========================================
 
       if (parentCodeSnapshot != null &&
           parentCodeSnapshot.exists) {
@@ -138,32 +267,80 @@ class _SignupPageState extends State<Signup> {
 
         await batch.commit();
         batchCommitted = true;
-      } else {
-        final adminCodeRef =
-        db.collection('adminCodes').doc(codeId);
+      }
 
-        final adminCodeSnapshot = await adminCodeRef.get();
+      // ==========================================
+      // ADMIN SIGNUP
+      // ==========================================
 
-        if (!adminCodeSnapshot.exists) {
+      else {
+        final realtimeDatabase = FirebaseDatabase.instanceFor(
+          app: Firebase.app(),
+          databaseURL:
+          'https://kidsentinel-dd697-default-rtdb.firebaseio.com',
+        );
+
+        // References used by the signup and rollback functions.
+        adminInviteRef =
+            realtimeDatabase.ref('adminInvites/$codeId');
+
+        adminClaimRef =
+            realtimeDatabase.ref('adminClaims/$uid');
+
+        adminAccessRef =
+            realtimeDatabase.ref('_access/$uid');
+
+        final inviteRef = adminInviteRef!;
+
+        // 1. Read invitation.
+        final inviteSnapshot = await inviteRef.get();
+
+        if (!inviteSnapshot.exists || inviteSnapshot.value == null) {
           throw Exception('Invalid invitation code');
         }
 
-        final codeData = adminCodeSnapshot.data()!;
+        final inviteData = Map<String, dynamic>.from(
+          inviteSnapshot.value as Map,
+        );
 
-        final isUsed = codeData['isUsed'] as bool?;
-        final expiresAt = codeData['expiresAt'] as Timestamp?;
+        final expiresAt =
+        (inviteData['expiresAt'] as num?)?.toInt();
 
-        if (isUsed != false ||
+        final createdBy = inviteData['createdBy'] as String?;
+        final claimedBy = inviteData['claimedBy'] as String?;
+
+        if (createdBy == null ||
+            createdBy.isEmpty ||
             expiresAt == null ||
-            !expiresAt.toDate().isAfter(DateTime.now())) {
+            expiresAt <= DateTime.now().millisecondsSinceEpoch ||
+            (claimedBy != null && claimedBy != uid)) {
           throw Exception('Invalid or expired admin code');
         }
 
+        // 2. Claim invitation.
+        if (claimedBy == null) {
+          await inviteRef.child('claimedBy').set(uid);
+        }
+
+        // 3. Save invitation claim.
+        final claimRef = adminClaimRef!;
+
+        final claimSnapshot = await claimRef.get();
+
+        if (claimSnapshot.exists) {
+          if (claimSnapshot.value != codeId) {
+            throw Exception(
+              'Another admin invitation is already linked',
+            );
+          }
+        } else {
+          await claimRef.set(codeId);
+        }
+
+        // 4. Save admin information in Firestore.
         final adminRef = db.collection('admins').doc(uid);
 
-        final batch = db.batch();
-
-        batch.set(adminRef, {
+        await adminRef.set({
           'name': '$firstName $lastName',
           'email': email,
           'role': 'admin',
@@ -171,14 +348,34 @@ class _SignupPageState extends State<Signup> {
           'inviteCodeId': codeId,
         });
 
-        batch.update(adminCodeRef, {
+        // Update the admin invitation code in Firestore.
+        final adminCodeRef =
+        db.collection('adminCodes').doc(codeId);
+
+        await adminCodeRef.update({
           'isUsed': true,
           'usedBy': uid,
         });
 
-        await batch.commit();
+        // 5. Activate admin permissions.
+        final accessRef = adminAccessRef!;
+
+        final accessSnapshot = await accessRef.get();
+
+        if (accessSnapshot.exists) {
+          if (accessSnapshot.value != 'admin') {
+            throw Exception('Invalid admin permissions');
+          }
+        } else {
+          await accessRef.set('admin');
+        }
+
         batchCommitted = true;
       }
+
+      // ==========================================
+      // EMAIL VERIFICATION
+      // ==========================================
 
       await user.updateDisplayName('$firstName $lastName');
       await user.sendEmailVerification();
@@ -193,9 +390,17 @@ class _SignupPageState extends State<Signup> {
       );
     } on FirebaseAuthException catch (e) {
       if (newUser != null && !batchCommitted) {
-        try {
-          await newUser.delete();
-        } catch (_) {}
+        final adminActivated = await _cleanupFailedSignup(
+          user: newUser,
+          codeId: codeId,
+          inviteRef: adminInviteRef,
+          claimRef: adminClaimRef,
+          accessRef: adminAccessRef,
+        );
+
+        if (adminActivated) {
+          batchCommitted = true;
+        }
       }
 
       if (!mounted) return;
@@ -223,13 +428,21 @@ class _SignupPageState extends State<Signup> {
 
       showAuthError(context, message);
     } on FirebaseException catch (e) {
-      debugPrint('FIRESTORE ERROR CODE: ${e.code}');
-      debugPrint('FIRESTORE ERROR MESSAGE: ${e.message}');
+      debugPrint('FIREBASE ERROR CODE: ${e.code}');
+      debugPrint('FIREBASE ERROR MESSAGE: ${e.message}');
 
       if (newUser != null && !batchCommitted) {
-        try {
-          await newUser.delete();
-        } catch (_) {}
+        final adminActivated = await _cleanupFailedSignup(
+          user: newUser,
+          codeId: codeId,
+          inviteRef: adminInviteRef,
+          claimRef: adminClaimRef,
+          accessRef: adminAccessRef,
+        );
+
+        if (adminActivated) {
+          batchCommitted = true;
+        }
       }
 
       if (!mounted) return;
@@ -255,26 +468,46 @@ class _SignupPageState extends State<Signup> {
       debugPrint('SIGNUP ERROR: $e');
 
       if (newUser != null && !batchCommitted) {
-        try {
-          await newUser.delete();
-        } catch (_) {}
+        final adminActivated = await _cleanupFailedSignup(
+          user: newUser,
+          codeId: codeId,
+          inviteRef: adminInviteRef,
+          claimRef: adminClaimRef,
+          accessRef: adminAccessRef,
+        );
+
+        if (adminActivated) {
+          batchCommitted = true;
+        }
       }
 
       if (!mounted) return;
 
-      final message = e.toString();
-
-      if (message.contains('Invalid invitation code') ||
-          message.contains('Invalid or expired')) {
+      if (batchCommitted) {
         showAuthError(
           context,
-          'Invalid or expired connection code.',
+          'Account created, but email verification could not be sent.',
         );
       } else {
-        showAuthError(
-          context,
-          'Something went wrong. Please try again.',
-        );
+        final message = e.toString();
+
+        if (message.contains('Invalid invitation code') ||
+            message.contains('Invalid or expired')) {
+          showAuthError(
+            context,
+            'Invalid or expired invitation code.',
+          );
+        } else if (message.contains('Another admin invitation')) {
+          showAuthError(
+            context,
+            'This account already has another admin invitation.',
+          );
+        } else {
+          showAuthError(
+            context,
+            'Something went wrong. Please try again.',
+          );
+        }
       }
     } finally {
       if (mounted) {
@@ -282,6 +515,10 @@ class _SignupPageState extends State<Signup> {
       }
     }
   }
+
+  // ==========================================
+  // UI
+  // ==========================================
 
   @override
   Widget build(BuildContext context) {
@@ -357,7 +594,8 @@ class _SignupPageState extends State<Signup> {
               suffix: IconButton(
                 onPressed: () {
                   setState(() {
-                    _hideConfirmPassword = !_hideConfirmPassword;
+                    _hideConfirmPassword =
+                    !_hideConfirmPassword;
                   });
                 },
                 icon: Icon(
