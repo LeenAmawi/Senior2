@@ -312,24 +312,10 @@ class _AdminHomeState extends State<AdminHome> {
           .onValue,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Row(
-            children: [
-              Expanded(
-                child: _buildStatusCard(
-                  icon: Icons.warning_amber_rounded,
-                  color: Colors.red,
-                  title: 'Alerts: --',
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildStatusCard(
-                  icon: Icons.battery_2_bar,
-                  color: Colors.red,
-                  title: 'Low Battery: --',
-                ),
-              ),
-            ],
+          return _buildStatusCard(
+            icon: Icons.warning_amber_rounded,
+            color: Colors.red,
+            title: 'Alerts: --',
           );
         }
 
@@ -340,7 +326,6 @@ class _AdminHomeState extends State<AdminHome> {
         }
 
         int alertsCount = 0;
-        int lowBatteryCount = 0;
 
         final childStatuses = snapshot.data!.snapshot.value;
 
@@ -353,33 +338,13 @@ class _AdminHomeState extends State<AdminHome> {
             if (childStatus['obstacleDetected'] == true) {
               alertsCount++;
             }
-
-            final battery = childStatus['batteryLevel'];
-
-            if (battery is num && battery > 0 && battery <= 20) {
-              lowBatteryCount++;
-            }
           }
         }
 
-        return Row(
-          children: [
-            Expanded(
-              child: _buildStatusCard(
-                icon: Icons.warning_amber_rounded,
-                color: Colors.red,
-                title: 'Alerts: $alertsCount',
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildStatusCard(
-                icon: Icons.battery_2_bar,
-                color: Colors.red,
-                title: 'Low Battery: $lowBatteryCount',
-              ),
-            ),
-          ],
+        return _buildStatusCard(
+          icon: Icons.warning_amber_rounded,
+          color: Colors.red,
+          title: 'Alerts: $alertsCount',
         );
       },
     );
@@ -705,18 +670,25 @@ class _AdminHomeState extends State<AdminHome> {
     required String title,
   }) {
     return Container(
+      width: double.infinity,
       height: 140,
+      padding: const EdgeInsets.all(16),
       decoration: _cardDecoration(),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+      child: Row(
         children: [
-          Icon(icon, color: color, size: 47),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
+          Icon(
+            icon,
+            color: color,
+            size: 38,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
         ],

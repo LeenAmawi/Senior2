@@ -532,7 +532,7 @@ class ParentDashboard extends StatelessWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => LiveCamera(
+                      builder: (_) => ParentCameraPage(
                         childId: childId,
                       ),
                     ),
@@ -612,6 +612,112 @@ class ParentDashboard extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 11,
                 color: purple,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Parent Camera Page
+// This page is used only when the parent opens the camera.
+class ParentCameraPage extends StatelessWidget {
+  final String childId;
+
+  const ParentCameraPage({
+    super.key,
+    required this.childId,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: ParentDashboard.background,
+
+      body: LiveCamera(
+        childId: childId,
+      ),
+
+      bottomNavigationBar: Container(
+        height: 65,
+        color: Colors.white,
+        child: Row(
+          children: [
+            Expanded(
+              child: _navItem(
+                icon: Icons.home_outlined,
+                label: 'Home',
+                selected: false,
+                onTap: () {
+                  Navigator.pop(context);
+                },
+              ),
+            ),
+            Expanded(
+              child: _navItem(
+                icon: Icons.videocam_outlined,
+                label: 'Camera',
+                selected: true,
+                onTap: () {},
+              ),
+            ),
+            Expanded(
+              child: _navItem(
+                icon: Icons.person_outline,
+                label: 'Profile',
+                selected: false,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ParentProfile(),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _navItem({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(top: 2),
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFFF0E2FA)
+              : Colors.transparent,
+          borderRadius: const BorderRadius.only(
+            topRight: Radius.circular(15),
+            bottomRight: Radius.circular(15),
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 24,
+              color: ParentDashboard.purple,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                color: ParentDashboard.purple,
                 fontWeight: FontWeight.w500,
               ),
             ),
