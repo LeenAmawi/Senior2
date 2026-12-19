@@ -51,14 +51,11 @@ class _SettingsState extends State<Settings> {
 
   Future<void> _initializeChildStatus(String childId) async {
     await realtimeDatabase.ref('childStatus/$childId').set({
-      'deviceOnline': false,
+      'currentCartId': '',
+      'identified': false,
       'status': 'Unknown',
-      'batteryLevel': 0,
       'obstacleDetected': false,
       'wheelLock': false,
-      'nfcConnected': false,
-      'cameraOnline': false,
-      'identified': false,
     });
   }
 
@@ -74,29 +71,6 @@ class _SettingsState extends State<Settings> {
       12,
           (_) => characters[random.nextInt(characters.length)],
     ).join();
-  }
-
-  String _calculateAge(DateTime birthDate) {
-    final today = DateTime.now();
-
-    int years = today.year - birthDate.year;
-    int months = today.month - birthDate.month;
-
-    if (today.day < birthDate.day) {
-      months--;
-    }
-
-    if (months < 0) {
-      years--;
-      months += 12;
-    }
-
-    if (years < 0) return 'Not specified';
-    if (years == 0 && months == 0) return 'Less than a month';
-    if (years == 0) return '$months months';
-    if (months == 0) return '$years years';
-
-    return '$years years, $months months';
   }
 
   DateTime? _getBirthDate(dynamic value) {
@@ -580,9 +554,6 @@ class _SettingsState extends State<Settings> {
                     String? generatedCode;
 
                     try {
-                      final age =
-                      _calculateAge(selectedBirthDate!);
-
                       // ==================================
                       // ADD NEW CHILD
                       // ==================================
@@ -614,8 +585,7 @@ class _SettingsState extends State<Settings> {
                           const Duration(days: 3650),
                         );
 
-                        // Firestore stores permanent child information
-                        // and the camera permission setting.
+                        // Firestore stores permanent child information.
                         final batch =
                         FirebaseFirestore.instance.batch();
 
@@ -624,13 +594,7 @@ class _SettingsState extends State<Settings> {
                           'birthDate': Timestamp.fromDate(
                             selectedBirthDate!,
                           ),
-                          'age': age,
                           'photoUrl': photoUrl,
-
-                          // Camera permission setting:
-                          // Enabled by default.
-                          'cameraEnabled': true,
-
                           'connectionCodeId': code,
                           'parentIds': [],
                           'createdAt':
@@ -649,7 +613,7 @@ class _SettingsState extends State<Settings> {
 
                         await batch.commit();
 
-                        // Realtime Database stores live device status.
+                        // Realtime Database stores live child status.
                         try {
                           await _initializeChildStatus(childRef.id);
 
@@ -666,7 +630,7 @@ class _SettingsState extends State<Settings> {
                             'RTDB initialization error: $rtdbError',
                           );
 
-                          // Roll back the created records if RTDB fails.
+                          // Roll back created records if RTDB fails.
                           try {
                             await realtimeDatabase
                                 .ref('childStatus/${childRef.id}')
@@ -717,7 +681,10 @@ class _SettingsState extends State<Settings> {
                           'birthDate': Timestamp.fromDate(
                             selectedBirthDate!,
                           ),
-                          'age': age,
+
+                          // Remove old fields from existing documents.
+                          'age': FieldValue.delete(),
+                          'cameraEnabled': FieldValue.delete(),
                         };
 
                         if (selectedImage != null) {

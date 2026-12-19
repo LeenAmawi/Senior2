@@ -82,9 +82,7 @@ class ParentDashboard extends StatelessWidget {
           return const Scaffold(
             backgroundColor: background,
             body: Center(
-              child: CircularProgressIndicator(
-                color: purple,
-              ),
+              child: CircularProgressIndicator(color: purple),
             ),
           );
         }
@@ -137,9 +135,7 @@ class ParentDashboard extends StatelessWidget {
               return const Scaffold(
                 backgroundColor: background,
                 body: Center(
-                  child: CircularProgressIndicator(
-                    color: purple,
-                  ),
+                  child: CircularProgressIndicator(color: purple),
                 ),
               );
             }
@@ -187,9 +183,7 @@ class ParentDashboard extends StatelessWidget {
                   return const Scaffold(
                     backgroundColor: background,
                     body: Center(
-                      child: CircularProgressIndicator(
-                        color: purple,
-                      ),
+                      child: CircularProgressIndicator(color: purple),
                     ),
                   );
                 }
@@ -212,13 +206,9 @@ class ParentDashboard extends StatelessWidget {
                     ? Map<String, dynamic>.from(rawData)
                     : {};
 
-                // Check child identification
+                // Identification controls all live child data.
                 final bool identified =
                     liveData['identified'] == true;
-
-                // Read live values only when child is identified
-                final bool nfcConnected =
-                    identified && liveData['nfcConnected'] == true;
 
                 final String status = identified
                     ? (liveData['status']?.toString() ?? '-')
@@ -226,7 +216,6 @@ class ParentDashboard extends StatelessWidget {
 
                 debugPrint('IDENTIFIED: $identified');
                 debugPrint('CHILD STATUS: $status');
-                debugPrint('NFC CONNECTED: $nfcConnected');
                 debugPrint('======================================');
 
                 return _buildDashboard(
@@ -236,7 +225,6 @@ class ParentDashboard extends StatelessWidget {
                   age: age,
                   status: status,
                   photoUrl: photoUrl.toString(),
-                  nfcConnected: nfcConnected,
                   identified: identified,
                   childId: childId,
                 );
@@ -255,7 +243,6 @@ class ParentDashboard extends StatelessWidget {
     required String age,
     required String status,
     required String photoUrl,
-    required bool nfcConnected,
     required bool identified,
     required String childId,
   }) {
@@ -431,7 +418,7 @@ class ParentDashboard extends StatelessWidget {
 
               const SizedBox(height: 35),
 
-              // NFC Status Card
+              // NFC Identification Card
               _buildCard(
                 child: Row(
                   children: [
@@ -450,19 +437,11 @@ class ParentDashboard extends StatelessWidget {
                           ),
                           const SizedBox(height: 10),
                           Text(
-                            identified
-                                ? (nfcConnected
-                                ? 'Connected'
-                                : 'Not Connected')
-                                : '-',
+                            identified ? 'Connected' : 'Not Connected',
                             style: TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w500,
-                              color: !identified
-                                  ? Colors.grey
-                                  : nfcConnected
-                                  ? green
-                                  : Colors.red,
+                              color: identified ? green : Colors.red,
                             ),
                           ),
                         ],
@@ -484,16 +463,8 @@ class ParentDashboard extends StatelessWidget {
                         ],
                       ),
                       child: Icon(
-                        !identified
-                            ? Icons.remove
-                            : nfcConnected
-                            ? Icons.check
-                            : Icons.close,
-                        color: !identified
-                            ? Colors.grey
-                            : nfcConnected
-                            ? green
-                            : Colors.red,
+                        identified ? Icons.check : Icons.close,
+                        color: identified ? green : Colors.red,
                         size: 38,
                       ),
                     ),
@@ -623,7 +594,6 @@ class ParentDashboard extends StatelessWidget {
 }
 
 // Parent Camera Page
-// This page is used only when the parent opens the camera.
 class ParentCameraPage extends StatelessWidget {
   final String childId;
 
@@ -636,11 +606,9 @@ class ParentCameraPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: ParentDashboard.background,
-
       body: LiveCamera(
         childId: childId,
       ),
-
       bottomNavigationBar: Container(
         height: 65,
         color: Colors.white,
