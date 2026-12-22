@@ -1,77 +1,61 @@
 
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 class Notifications extends StatelessWidget {
   const Notifications({super.key});
 
   static const Color purple = Color(0xFFAA6BD5);
 
-  // =========================
-  // NORMALIZE EVENT TYPE
-  // =========================
-
-  String _normalizeType(String type) {
-    switch (type.toLowerCase()) {
-      case 'lowbattery':
-      case 'low_battery':
-      case 'low-battery':
-        return 'lowBattery';
-      default:
-        return type.toLowerCase();
-    }
-  }
-
-  // =========================
-  // NOTIFICATION ICONS
-  // =========================
-
-  IconData _getIcon(String type) {
-    switch (_normalizeType(type)) {
+  String _getIconCharacter(String type) {
+    switch (type) {
       case 'identified':
-        return Icons.link;
+        return String.fromCharCode(0xF634);
       case 'sleeping':
-        return Icons.nights_stay_outlined;
+        return String.fromCharCode(0xF216);
       case 'obstacle':
-      case 'danger':
-        return Icons.warning_amber_rounded;
-      case 'lowBattery':
-        return Icons.battery_2_bar;
+        return String.fromCharCode(0xF02A0);
       default:
-        return Icons.notifications;
+        return String.fromCharCode(0xE7F4);
     }
   }
-
-  // =========================
-  // NOTIFICATION COLORS
-  // =========================
 
   Color _getColor(String type) {
-    switch (_normalizeType(type)) {
+    switch (type) {
       case 'identified':
-        return Colors.blue;
+        return const Color(0xFF155EEF);
       case 'sleeping':
-        return Colors.yellow;
+        return const Color(0xFFD4DF00);
       case 'obstacle':
-      case 'danger':
-      case 'lowBattery':
-        return Colors.red;
+        return const Color(0xFFE53935);
       default:
         return purple;
     }
   }
 
-  // =========================
-  // FORMAT TIME
-  // =========================
+  String _getSensorMessage(String type, String childName) {
+    switch (type) {
+      case 'identified':
+        return '$childName identified successfully';
+      case 'sleeping':
+        return '$childName is sleeping';
+      case 'obstacle':
+        return '$childName - Obstacle detected';
+      default:
+        return childName;
+    }
+  }
 
   String _formatTime(dynamic timestamp) {
-    if (timestamp is! Timestamp) {
-      return 'Just now';
-    }
+    final int? milliseconds = timestamp is num
+        ? timestamp.toInt()
+        : int.tryParse(timestamp?.toString() ?? '');
 
-    final date = timestamp.toDate().toLocal();
+    if (milliseconds == null) return '';
+
+    final date = DateTime.fromMillisecondsSinceEpoch(milliseconds);
 
     final hour = date.hour % 12 == 0 ? 12 : date.hour % 12;
     final minute = date.minute.toString().padLeft(2, '0');
@@ -80,170 +64,124 @@ class Notifications extends StatelessWidget {
     return '$hour:$minute $period';
   }
 
-  // =========================
-  // GET CHILD NAME
-  // =========================
-
-  String _getChildName(
-      Map<String, dynamic> data,
-      Map<String, String> childNames,
-      ) {
-    final existingName = data['childName']?.toString();
-
-    if (existingName != null && existingName.trim().isNotEmpty) {
-      return existingName.trim();
-    }
-
-    final childId = data['childId']?.toString();
-
-    if (childId != null && childId.isNotEmpty) {
-      return childNames[childId] ?? '';
-    }
-
-    return '';
-  }
-
-  // =========================
-  // SENSOR EVENT MESSAGE
-  // =========================
-
-  String _getSensorMessage(
-      Map<String, dynamic> data,
-      Map<String, String> childNames,
-      ) {
-    final type = _normalizeType(
-      data['type']?.toString() ?? '',
-    );
-
-    final childName = _getChildName(data, childNames);
-
-    String message;
-
-    switch (type) {
-      case 'identified':
-        message = 'identified successfully';
-        break;
-
-      case 'sleeping':
-        message = 'is sleeping';
-        break;
-
-      case 'obstacle':
-      case 'danger':
-        message = 'Obstacle detected';
-
-        if (data['wheelLock'] == true) {
-          message += '\nBrakes Activated';
-        }
-        break;
-
-      case 'lowBattery':
-        message = 'Low battery';
-        break;
-
-      default:
-        final existingMessage = data['message']?.toString();
-
-        if (existingMessage != null &&
-            existingMessage.trim().isNotEmpty) {
-          message = existingMessage.trim();
-        } else {
-          message = 'New sensor event detected';
-        }
-    }
-
-    if (childName.isNotEmpty) {
-      if (type == 'sleeping') {
-        return '$childName $message';
-      }
-
-      return '$childName - $message';
-    }
-
-    return message;
-  }
-
-  // =========================
-  // SORT NOTIFICATIONS
-  // =========================
-
-  void _sortNotifications(
-      List<Map<String, dynamic>> notifications,
-      ) {
-    notifications.sort((a, b) {
-      final timeA = a['data']['createdAt'];
-      final timeB = b['data']['createdAt'];
-
-      if (timeA is! Timestamp && timeB is! Timestamp) {
-        return 0;
-      }
-
-      if (timeA is! Timestamp) return 1;
-      if (timeB is! Timestamp) return -1;
-
-      return timeB.compareTo(timeA);
-    });
-  }
-
-  // =========================
-  // BUILD NOTIFICATION CARD
-  // =========================
-
   Widget _buildNotificationCard(
       Map<String, dynamic> notification,
-      Map<String, String> childNames,
       ) {
-    final data = notification['data'] as Map<String, dynamic>;
+    final String type =
+        notification['type']?.toString().toLowerCase().trim() ?? '';
 
-    final type = data['type']?.toString() ?? '';
+    final String childName =
+        notification['childName']?.toString() ?? 'Child';
 
-    final message = notification['source'] == 'sensor'
-        ? _getSensorMessage(data, childNames)
-        : data['message']?.toString() ?? 'New notification';
+    final bool wheelLock = notification['wheelLock'] == true;
 
-    final timestamp = data['createdAt'] ?? data['timestamp'];
-    final time = _formatTime(timestamp);
+    final Color color = _getColor(type);
+
+    final String storedMessage =
+        notification['message']?.toString().trim() ?? '';
+
+    final String message = storedMessage.isNotEmpty
+        ? storedMessage
+        : _getSensorMessage(type, childName);
+
+    final String time = _formatTime(notification['createdAt']);
 
     return Container(
-      height: 70,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      margin: const EdgeInsets.only(bottom: 13),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: 13,
+      ),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(
+          color: const Color(0xFFEAE7EE),
+          width: 1,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.18),
-            blurRadius: 4,
+            color: Colors.black.withOpacity(0.035),
+            blurRadius: 7,
             offset: const Offset(0, 3),
           ),
         ],
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(
-            _getIcon(type),
-            color: _getColor(type),
-            size: 23,
-          ),
-          const SizedBox(width: 15),
-          Expanded(
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: color.withOpacity(0.25),
+                width: 1,
+              ),
+            ),
+            alignment: Alignment.center,
             child: Text(
-              message,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.black,
+              _getIconCharacter(type),
+              style: TextStyle(
+                fontFamily: 'MaterialIconsText',
+                fontSize: 27,
+                color: color,
+                height: 1,
               ),
             ),
           ),
-          const SizedBox(width: 5),
+
+          const SizedBox(width: 12),
+
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  message,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF292631),
+                  ),
+                ),
+
+                if (wheelLock) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: const [
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 15,
+                        color: Color(0xFFE53935),
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        'Brakes Activated',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFE53935),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(width: 8),
+
           Text(
             time,
             style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
-              color: Colors.black,
+              fontSize: 11,
+              color: Color(0xFF88838F),
+              fontWeight: FontWeight.w500,
             ),
           ),
         ],
@@ -251,200 +189,197 @@ class Notifications extends StatelessWidget {
     );
   }
 
-  // =========================
-  // BUILD NOTIFICATIONS LIST
-  // =========================
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 65),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.notifications_none_rounded,
+              size: 55,
+              color: purple.withOpacity(0.45),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'No notifications yet',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF88838F),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildNotificationsList(
       List<Map<String, dynamic>> notifications,
-      Map<String, String> childNames,
       ) {
     if (notifications.isEmpty) {
-      return const Center(
-        child: Text(
-          'No notifications yet.',
-          style: TextStyle(
-            fontSize: 14,
-            color: Colors.grey,
-          ),
-        ),
-      );
+      return _buildEmptyState();
     }
 
-    _sortNotifications(notifications);
-
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+    return ListView.builder(
+      padding: const EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 12,
+        bottom: 20,
+      ),
       itemCount: notifications.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 9),
       itemBuilder: (context, index) {
-        return _buildNotificationCard(
-          notifications[index],
-          childNames,
-        );
+        return _buildNotificationCard(notifications[index]);
       },
     );
   }
 
-  // =========================
-  // BUILD
-  // =========================
-
   @override
   Widget build(BuildContext context) {
-    final admin = FirebaseAuth.instance.currentUser;
+    final user = FirebaseAuth.instance.currentUser;
 
-    if (admin == null) {
-      return const Center(
-        child: Text(
-          'Please login first.',
-          style: TextStyle(fontSize: 13),
-        ),
-      );
+    if (user == null) {
+      return _buildEmptyState();
     }
 
-    final firestore = FirebaseFirestore.instance;
-
-    final notificationsStream = firestore
-        .collection('notifications')
-        .where('adminId', isEqualTo: admin.uid)
-        .snapshots();
-
-    final sensorEventsStream = firestore
-        .collection('sensorEvents')
-        .snapshots();
-
-    final hiddenStatesStream = firestore
-        .collection('adminNotificationStates')
-        .where('adminId', isEqualTo: admin.uid)
-        .snapshots();
-
-    final childrenStream = firestore
-        .collection('children')
-        .snapshots();
-
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: notificationsStream,
-      builder: (context, notificationSnapshot) {
-        if (notificationSnapshot.hasError) {
+    return StreamBuilder<DatabaseEvent>(
+      stream: FirebaseDatabase.instance
+          .ref('sensorNotifications')
+          .onValue,
+      builder: (context, notificationsSnapshot) {
+        if (notificationsSnapshot.hasError) {
           return const Center(
-            child: Text('Something went wrong while loading notifications.'),
+            child: Text('Unable to load notifications'),
           );
         }
 
-        if (!notificationSnapshot.hasData) {
+        if (!notificationsSnapshot.hasData) {
           return const Center(
-            child: CircularProgressIndicator(color: purple),
+            child: CircularProgressIndicator(
+              color: purple,
+            ),
           );
         }
 
-        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: sensorEventsStream,
-          builder: (context, sensorSnapshot) {
-            if (sensorSnapshot.hasError) {
+        return StreamBuilder<DatabaseEvent>(
+          stream: FirebaseDatabase.instance
+              .ref('adminNotificationStates/${user.uid}')
+              .onValue,
+          builder: (context, statesSnapshot) {
+            if (statesSnapshot.hasError) {
               return const Center(
-                child: Text('Unable to load sensor events.'),
+                child: Text('Unable to load notification states'),
               );
             }
 
-            if (!sensorSnapshot.hasData) {
+            if (!statesSnapshot.hasData) {
               return const Center(
-                child: CircularProgressIndicator(color: purple),
+                child: CircularProgressIndicator(
+                  color: purple,
+                ),
               );
             }
 
             return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: hiddenStatesStream,
-              builder: (context, stateSnapshot) {
-                if (stateSnapshot.hasError) {
+              stream: FirebaseFirestore.instance
+                  .collection('children')
+                  .snapshots(),
+              builder: (context, childrenSnapshot) {
+                if (childrenSnapshot.hasError) {
                   return const Center(
-                    child: Text('Unable to load notification settings.'),
+                    child: Text('Unable to load children'),
                   );
                 }
 
-                if (!stateSnapshot.hasData) {
+                if (!childrenSnapshot.hasData) {
                   return const Center(
-                    child: CircularProgressIndicator(color: purple),
+                    child: CircularProgressIndicator(
+                      color: purple,
+                    ),
                   );
                 }
 
-                return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: childrenStream,
-                  builder: (context, childrenSnapshot) {
-                    if (childrenSnapshot.hasError) {
-                      return const Center(
-                        child: Text('Unable to load children information.'),
-                      );
-                    }
+                final Map<String, String> childNames = {};
 
-                    if (!childrenSnapshot.hasData) {
-                      return const Center(
-                        child: CircularProgressIndicator(color: purple),
-                      );
-                    }
+                for (final child in childrenSnapshot.data!.docs) {
+                  childNames[child.id] =
+                      child.data()['name']?.toString() ?? 'Child';
+                }
 
-                    // Get child names using document IDs.
-                    final childNames = <String, String>{};
+                final dynamic rawNotifications =
+                    notificationsSnapshot.data!.snapshot.value;
 
-                    for (final doc in childrenSnapshot.data!.docs) {
-                      final childData = doc.data();
+                final dynamic rawStates =
+                    statesSnapshot.data!.snapshot.value;
 
-                      final name =
-                          childData['name']?.toString() ??
-                              childData['childName']?.toString() ??
-                              childData['fullName']?.toString();
+                final Map<dynamic, dynamic> states =
+                rawStates is Map ? rawStates : {};
 
-                      if (name != null && name.trim().isNotEmpty) {
-                        childNames[doc.id] = name.trim();
-                      }
-                    }
+                final List<Map<String, dynamic>> visibleNotifications = [];
 
-                    // Get hidden event IDs for this admin.
-                    final hiddenEventIds = <String>{};
+                if (rawNotifications is Map) {
+                  rawNotifications.forEach((childId, childData) {
+                    if (childData is! Map) return;
 
-                    for (final doc in stateSnapshot.data!.docs) {
-                      final data = doc.data();
+                    childData.forEach((notificationId, notificationData) {
+                      if (notificationData is! Map) return;
 
-                      if (data['hidden'] == true) {
-                        final eventId = data['eventId']?.toString();
+                      final String currentChildId =
+                          notificationData['childId']?.toString() ??
+                              childId.toString();
 
-                        if (eventId != null && eventId.isNotEmpty) {
-                          hiddenEventIds.add(eventId);
-                        }
-                      }
-                    }
+                      final String stateKey =
+                          '${currentChildId}_$notificationId';
 
-                    final allNotifications =
-                    <Map<String, dynamic>>[];
+                      final dynamic state = states[stateKey];
 
-                    // Add old notifications.
-                    for (final doc
-                    in notificationSnapshot.data!.docs) {
-                      allNotifications.add({
-                        'id': doc.id,
-                        'source': 'notification',
-                        'data': doc.data(),
-                      });
-                    }
-
-                    // Add visible sensor events.
-                    for (final doc in sensorSnapshot.data!.docs) {
-                      if (hiddenEventIds.contains(doc.id)) {
-                        continue;
+                      if (state is Map && state['deleted'] == true) {
+                        return;
                       }
 
-                      allNotifications.add({
-                        'id': doc.id,
-                        'source': 'sensor',
-                        'data': doc.data(),
-                      });
-                    }
+                      final String type =
+                          notificationData['type']
+                              ?.toString()
+                              .toLowerCase()
+                              .trim() ??
+                              '';
 
-                    return _buildNotificationsList(
-                      allNotifications,
-                      childNames,
-                    );
-                  },
+                      if (![
+                        'identified',
+                        'sleeping',
+                        'obstacle',
+                      ].contains(type)) {
+                        return;
+                      }
+
+                      final Map<String, dynamic> notification =
+                      Map<String, dynamic>.from(notificationData);
+
+                      notification['type'] = type;
+                      notification['childId'] = currentChildId;
+                      notification['childName'] =
+                          childNames[currentChildId] ?? 'Child';
+
+                      visibleNotifications.add(notification);
+                    });
+                  });
+                }
+
+                visibleNotifications.sort((a, b) {
+                  final int timeA =
+                      (a['createdAt'] as num?)?.toInt() ?? 0;
+
+                  final int timeB =
+                      (b['createdAt'] as num?)?.toInt() ?? 0;
+
+                  return timeB.compareTo(timeA);
+                });
+
+                return _buildNotificationsList(
+                  visibleNotifications,
                 );
               },
             );

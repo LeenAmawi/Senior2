@@ -42,9 +42,7 @@ class _AdminHomeState extends State<AdminHome> {
     selectedIndex = widget.initialIndex.clamp(0, 3);
   }
 
-  // =========================
-  // OPEN CHILD DETAILS
-  // =========================
+
 
   void _openChildDetails(String childId) {
     Navigator.of(context).push(
@@ -54,9 +52,8 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // DELETE ALL NOTIFICATIONS
-  // =========================
+
+
 
   Future<void> _deleteAllNotifications() async {
     final admin = FirebaseAuth.instance.currentUser;
@@ -95,69 +92,62 @@ class _AdminHomeState extends State<AdminHome> {
     if (confirm != true) return;
 
     try {
-      final firestore = FirebaseFirestore.instance;
+      final notificationsRef =
+      FirebaseDatabase.instance.ref('sensorNotifications');
 
-      final oldNotifications = await firestore
-          .collection('notifications')
-          .where('adminId', isEqualTo: admin.uid)
-          .get();
+      final snapshot = await notificationsRef.get();
 
-      final sensorEvents = await firestore
-          .collection('sensorEvents')
-          .get();
+      if (!mounted) return;
 
-      final existingStates = await firestore
-          .collection('adminNotificationStates')
-          .where('adminId', isEqualTo: admin.uid)
-          .get();
-
-      final hiddenEventIds = existingStates.docs
-          .map((doc) => doc.data()['eventId']?.toString())
-          .whereType<String>()
-          .toSet();
-
-      for (int i = 0; i < oldNotifications.docs.length; i += 450) {
-        final batch = firestore.batch();
-
-        final end = (i + 450 < oldNotifications.docs.length)
-            ? i + 450
-            : oldNotifications.docs.length;
-
-        for (int j = i; j < end; j++) {
-          batch.delete(oldNotifications.docs[j].reference);
-        }
-
-        await batch.commit();
+      if (snapshot.value is! Map) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('There are no notifications to delete.'),
+          ),
+        );
+        return;
       }
 
-      final eventsToHide = sensorEvents.docs
-          .where((event) => !hiddenEventIds.contains(event.id))
-          .toList();
+      final rawNotifications = snapshot.value as Map;
 
-      for (int i = 0; i < eventsToHide.length; i += 450) {
-        final batch = firestore.batch();
+      final adminStatesRef = FirebaseDatabase.instance
+          .ref('adminNotificationStates')
+          .child(admin.uid);
 
-        final end = (i + 450 < eventsToHide.length)
-            ? i + 450
-            : eventsToHide.length;
+      final updates = <Future<void>>[];
 
-        for (int j = i; j < end; j++) {
-          final event = eventsToHide[j];
+      for (final childEntry in rawNotifications.entries) {
+        final childId = childEntry.key.toString().trim();
 
-          final stateRef = firestore
-              .collection('adminNotificationStates')
-              .doc('${admin.uid}_${event.id}');
+        final childNotifications = childEntry.value;
 
-          batch.set(stateRef, {
-            'adminId': admin.uid,
-            'eventId': event.id,
-            'hidden': true,
-            'hiddenAt': FieldValue.serverTimestamp(),
-          });
+        if (childNotifications is! Map) continue;
+
+        for (final notificationEntry
+        in childNotifications.entries) {
+          final notificationId =
+          notificationEntry.key.toString();
+
+          final stateKey = '${childId}_$notificationId';
+
+          updates.add(
+            adminStatesRef.child(stateKey).set({
+              'deleted': true,
+            }),
+          );
         }
-
-        await batch.commit();
       }
+
+      if (updates.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('There are no notifications to delete.'),
+          ),
+        );
+        return;
+      }
+
+      await Future.wait(updates);
 
       if (!mounted) return;
 
@@ -167,6 +157,8 @@ class _AdminHomeState extends State<AdminHome> {
         ),
       );
     } catch (e) {
+      debugPrint('DELETE ALL NOTIFICATIONS ERROR: $e');
+
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -207,10 +199,6 @@ class _AdminHomeState extends State<AdminHome> {
         return _buildHomeContent();
     }
   }
-
-  // =========================
-  // HEADER
-  // =========================
 
   Widget _buildHeader() {
     return Container(
@@ -281,9 +269,6 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // HOME CONTENT
-  // =========================
 
   Widget _buildHomeContent() {
     return SingleChildScrollView(
@@ -300,10 +285,6 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // STATUS CARDS - REALTIME DATABASE
-  // COUNT IDENTIFIED CHILDREN ONLY
-  // =========================
 
   Widget _buildStatusCards() {
     return StreamBuilder<DatabaseEvent>(
@@ -333,8 +314,6 @@ class _AdminHomeState extends State<AdminHome> {
           for (final childStatus in childStatuses.values) {
             if (childStatus is! Map) continue;
 
-            if (childStatus['identified'] != true) continue;
-
             if (childStatus['obstacleDetected'] == true) {
               alertsCount++;
             }
@@ -350,10 +329,8 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // CHILDREN SECTION
-  // SHOW ONLY 4 CHILDREN ON HOME
-  // =========================
+
+
 
   Widget _buildChildrenSection() {
     return Container(
@@ -504,10 +481,6 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // CHILD LIVE STATUS - REALTIME DATABASE
-  // SHOW STATUS ONLY WHEN IDENTIFIED
-  // =========================
 
   Widget _buildLiveChildCard({
     required String childId,
@@ -542,22 +515,12 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // LAST NOTIFICATION - FIRESTORE
-  // =========================
 
   Widget _buildLastNotification() {
-    final admin = FirebaseAuth.instance.currentUser;
-
-    if (admin == null) {
-      return _lastNotificationCard('Please login first', '');
-    }
-
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('notifications')
-          .where('adminId', isEqualTo: admin.uid)
-          .snapshots(),
+    return StreamBuilder<DatabaseEvent>(
+      stream: FirebaseDatabase.instance
+          .ref('sensorNotifications')
+          .onValue,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return _lastNotificationCard(
@@ -566,47 +529,139 @@ class _AdminHomeState extends State<AdminHome> {
           );
         }
 
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+        if (!snapshot.hasData) {
+          return _lastNotificationCard(
+            'Loading notifications...',
+            '',
+          );
+        }
+
+        final rawNotifications = snapshot.data!.snapshot.value;
+
+        if (rawNotifications is! Map) {
           return _lastNotificationCard(
             'Notifications will appear here',
             '',
           );
         }
 
-        final docs = snapshot.data!.docs.toList();
+        final allNotifications = <Map<String, dynamic>>[];
 
-        docs.sort((a, b) {
-          final timeA = a.data()['createdAt'];
-          final timeB = b.data()['createdAt'];
+        for (final childEntry in rawNotifications.entries) {
+          final childId = childEntry.key.toString().trim();
 
-          if (timeA is! Timestamp) return 1;
-          if (timeB is! Timestamp) return -1;
+          final childNotifications = childEntry.value;
 
-          return timeB.compareTo(timeA);
-        });
+          if (childNotifications is! Map) continue;
 
-        final data = docs.first.data();
+          for (final notificationEntry
+          in childNotifications.entries) {
+            final data = notificationEntry.value;
 
-        final message = data['message']?.toString() ?? '';
-        final createdAt = data['createdAt'];
+            if (data is! Map) continue;
 
-        String timeText = '';
+            final createdAt = data['createdAt'];
 
-        if (createdAt is Timestamp) {
-          final dateTime = createdAt.toDate().toLocal();
-          final hour = dateTime.hour.toString().padLeft(2, '0');
-          final minute = dateTime.minute.toString().padLeft(2, '0');
+            final timestamp = createdAt is num
+                ? createdAt.toInt()
+                : int.tryParse(createdAt.toString()) ?? 0;
 
-          timeText = '$hour:$minute';
+            allNotifications.add({
+              'childId': childId,
+              'data': data,
+              'timestamp': timestamp,
+            });
+          }
         }
 
-        return _lastNotificationCard(
-          message.isEmpty ? 'No message' : message,
-          timeText,
+        if (allNotifications.isEmpty) {
+          return _lastNotificationCard(
+            'Notifications will appear here',
+            '',
+          );
+        }
+
+        allNotifications.sort((a, b) {
+          return (b['timestamp'] as int)
+              .compareTo(a['timestamp'] as int);
+        });
+
+        final latest = allNotifications.first;
+        final data = latest['data'] as Map;
+
+        final type = data['type']?.toString() ?? '';
+        final childId = latest['childId'].toString();
+
+        String message;
+
+        switch (type) {
+          case 'identified':
+            message = '${data['message'] ?? 'Child identified successfully'}';
+            break;
+
+          case 'sleeping':
+            message = '${data['message'] ?? 'Child is sleeping'}';
+            break;
+
+          case 'obstacle':
+            message = data['wheelLock'] == true
+                ? 'Obstacle detected - Brakes Activated'
+                : 'Obstacle detected';
+            break;
+
+          default:
+            message = data['message']?.toString() ??
+                'New notification';
+        }
+
+        final childrenRef = FirebaseFirestore.instance
+            .collection('children')
+            .doc(childId);
+
+        return FutureBuilder<DocumentSnapshot>(
+          future: childrenRef.get(),
+          builder: (context, childSnapshot) {
+            String childName = 'Child';
+
+            if (childSnapshot.hasData &&
+                childSnapshot.data!.exists) {
+              final childData =
+              childSnapshot.data!.data() as Map<String, dynamic>;
+
+              childName =
+                  childData['name']?.toString() ?? 'Child';
+            }
+
+            final displayMessage = message.contains(childName)
+                ? message
+                : '$childName - $message';
+
+            final timestamp = latest['timestamp'] as int;
+
+            String timeText = '';
+
+            if (timestamp > 0) {
+              final dateTime =
+              DateTime.fromMillisecondsSinceEpoch(timestamp)
+                  .toLocal();
+
+              final hour = dateTime.hour.toString().padLeft(2, '0');
+              final minute =
+              dateTime.minute.toString().padLeft(2, '0');
+
+              timeText = '$hour:$minute';
+            }
+
+            return _lastNotificationCard(
+              displayMessage,
+              timeText,
+            );
+          },
         );
       },
     );
   }
+
 
   Widget _lastNotificationCard(String message, String time) {
     return Container(
@@ -660,10 +715,6 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // STATUS CARD
-  // =========================
-
   Widget _buildStatusCard({
     required IconData icon,
     required Color color,
@@ -696,9 +747,7 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // CHILD CARD
-  // =========================
+
 
   Widget _buildChildCard({
     required String name,
@@ -812,10 +861,6 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
-  // =========================
-  // BOTTOM NAVIGATION
-  // =========================
-
   Widget _buildBottomNavigation() {
     final items = [
       Icons.home_outlined,
@@ -873,10 +918,7 @@ class _AdminHomeState extends State<AdminHome> {
       ),
     );
   }
-
-  // =========================
-  // CARD DECORATION
-  // =========================
+  
 
   BoxDecoration _cardDecoration() {
     return BoxDecoration(
